@@ -1,0 +1,49 @@
+# Environment & Secrets
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+*service-account*.json
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+htmlcov/
+.coverage
+
+# Celery Beat & Worker Runtime Files
+celerybeat-schedule*
+*.pid
+
+# Node.js / Next.js
+node_modules/
+.next/
+out/
+dist/
+build/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Logs & Generated Reports
+logs/
+*.log
+reports_output/
+tmp/
+
+# IDE & OS
+.DS_Store
+.idea/
+.vscode/
+*.swp
