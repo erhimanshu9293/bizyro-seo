@@ -8,6 +8,7 @@ Usage (triggered by Google Cloud Scheduler in timezone Asia/Kolkata):
   python -m app.scheduler.gcp_runner --job wave_5      # 05:00 PM IST: Verification + retry failed runs
   python -m app.scheduler.gcp_runner --job reconcile   # 06:00 PM IST: Mark incomplete pending/failed
   python -m app.scheduler.gcp_runner --job report      # 06:30 PM IST: Owner & Client email/WhatsApp reports
+  python -m app.scheduler.gcp_runner --job migrate     # Run Alembic migrations (alembic upgrade head)
 """
 
 from __future__ import annotations
@@ -26,7 +27,21 @@ from app.scheduler.tasks.seo_tasks import (
     run_wave_slot_for_all_clients,
 )
 
-VALID_JOBS = ("kickoff", "wave_2", "wave_3", "wave_4", "wave_5", "reconcile", "report")
+VALID_JOBS = ("kickoff", "wave_2", "wave_3", "wave_4", "wave_5", "reconcile", "report", "migrate")
+
+
+def _run_migrations() -> dict:
+    """Apply Alembic migrations against persistent MySQL."""
+    from pathlib import Path
+
+    from alembic import command
+    from alembic.config import Config
+
+    ini_path = Path(__file__).resolve().parents[2] / "alembic.ini"
+    alembic_cfg = Config(str(ini_path))
+    alembic_cfg.set_main_option("script_location", str(ini_path.parent / "app" / "db" / "migrations"))
+    command.upgrade(alembic_cfg, "head")
+    return {"status": "migrated", "target": "head"}
 
 
 def _execute_inline(run_id: int) -> str:
@@ -47,6 +62,8 @@ def run_job(job_name: str) -> dict:
     """Run one scheduled Bizyro AI shift job against persistent MySQL."""
     if job_name not in VALID_JOBS:
         raise ValueError(f"Invalid job '{job_name}'. Expected one of: {', '.join(VALID_JOBS)}")
+    if job_name == "migrate":
+        return _run_migrations()
 
     with SessionLocal() as db:
         if job_name == "kickoff":

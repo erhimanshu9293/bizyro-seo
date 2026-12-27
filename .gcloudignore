@@ -1,0 +1,28 @@
+# Keep Cloud Build upload tiny (~1 MB) and NEVER upload local secrets.
+.gcloudignore
+.git/
+.gitignore
+.github/
+.vscode/
+.env
+.env.*
+!.env.example
+
+# Cloud Build only builds seo-engine via infrastructure/docker/gcp-agent-worker.Dockerfile
+frontend/
+backend/
+documentation/
+shared/
+tests/
+Bizyro_AI_SEO_Automation.ipynb
+
+# Local Python artifacts
+seo-engine/.venv/
+seo-engine/.pytest_cache/
+seo-engine/celerybeat-schedule*
+seo-engine/tests/
+**/__pycache__/
+**/*.py[cod]
+**/*.db
+**/*.sqlite*
+**/*.log

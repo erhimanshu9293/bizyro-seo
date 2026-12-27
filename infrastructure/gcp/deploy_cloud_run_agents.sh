@@ -6,14 +6,15 @@ set -euo pipefail
 #
 # Prerequisites:
 #   1. gcloud CLI installed & authenticated (`gcloud auth login`)
-#   2. Billing enabled on your GCP project
-#   3. Secrets created in Google Secret Manager:
-#        DATABASE_URL, CREDENTIAL_ENCRYPTION_KEY, SEO_ENGINE_API_KEY,
-#        GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, SMTP_HOST, SMTP_USER,
-#        SMTP_PASSWORD, SMTP_FROM_EMAIL (optional: MSGGO_API_URL, MSGGO_API_KEY, OWNER_WHATSAPP_TO)
+#   2. Billing OPEN on your GCP project (`billingEnabled: true`)
+#   3. Secrets created in Google Secret Manager (use sync_secrets_from_env.sh):
+#        Required: DATABASE_URL, CREDENTIAL_ENCRYPTION_KEY, SEO_ENGINE_API_KEY
+#        Recommended: GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, SMTP_HOST, SMTP_USER,
+#                     SMTP_PASSWORD, SMTP_FROM_EMAIL
+#        Optional: MSGGO_API_URL, MSGGO_API_KEY, OWNER_WHATSAPP_TO, OPENAI_API_KEY, GEMINI_API_KEY
 #
 # Usage:
-#   export GCP_PROJECT_ID="your-gcp-project-id"
+#   export GCP_PROJECT_ID="bizyro"
 #   export GCP_REGION="asia-south1"   # Mumbai (recommended for India)
 #   bash infrastructure/gcp/deploy_cloud_run_agents.sh
 
@@ -25,7 +26,7 @@ JOB_NAME="bizyro-seo-agents"
 SA_NAME="bizyro-scheduler"
 SA_EMAIL="${SA_NAME}@${PROJECT_ID}.iam.gserviceaccount.com"
 
-echo "1/5 Enabling required Google Cloud APIs..."
+echo "1/6 Enabling required Google Cloud APIs..."
 gcloud services enable \
   run.googleapis.com \
   cloudscheduler.googleapis.com \
@@ -34,7 +35,16 @@ gcloud services enable \
   secretmanager.googleapis.com \
   --project="${PROJECT_ID}"
 
-echo "2/5 Ensuring Artifact Registry repository exists..."
+PROJECT_NUMBER="$(gcloud projects describe "${PROJECT_ID}" --format="value(projectNumber)")"
+RUNTIME_SA="${RUNTIME_SA_EMAIL:-${PROJECT_NUMBER}-compute@developer.gserviceaccount.com}"
+
+echo "2/6 Granting Secret Manager read access to Cloud Run runtime SA (${RUNTIME_SA})..."
+gcloud projects add-iam-policy-binding "${PROJECT_ID}" \
+  --member="serviceAccount:${RUNTIME_SA}" \
+  --role="roles/secretmanager.secretAccessor" \
+  --condition=None >/dev/null
+
+echo "3/6 Ensuring Artifact Registry repository exists..."
 gcloud artifacts repositories describe "${REPO_NAME}" \
   --location="${REGION}" --project="${PROJECT_ID}" >/dev/null 2>&1 || \
 gcloud artifacts repositories create "${REPO_NAME}" \
@@ -43,19 +53,63 @@ gcloud artifacts repositories create "${REPO_NAME}" \
   --description="Bizyro AI remote agent worker images" \
   --project="${PROJECT_ID}"
 
-echo "3/5 Building & pushing agent worker image via Cloud Build..."
+echo "4/6 Building & pushing agent worker image via Cloud Build..."
 gcloud builds submit . \
   --project="${PROJECT_ID}" \
   --config=infrastructure/gcp/cloudbuild.yaml \
   --substitutions="_IMAGE_URI=${IMAGE_URI}"
 
-echo "4/5 Creating / updating Cloud Run Job '${JOB_NAME}'..."
-SECRETS_MAP="DATABASE_URL=DATABASE_URL:latest,CREDENTIAL_ENCRYPTION_KEY=CREDENTIAL_ENCRYPTION_KEY:latest,SEO_ENGINE_API_KEY=SEO_ENGINE_API_KEY:latest,GOOGLE_CLIENT_ID=GOOGLE_CLIENT_ID:latest,GOOGLE_CLIENT_SECRET=GOOGLE_CLIENT_SECRET:latest,SMTP_HOST=SMTP_HOST:latest,SMTP_USER=SMTP_USER:latest,SMTP_PASSWORD=SMTP_PASSWORD:latest,SMTP_FROM_EMAIL=SMTP_FROM_EMAIL:latest"
+echo "5/6 Creating / updating Cloud Run Job '${JOB_NAME}'..."
+REQUIRED_SECRETS=(
+  DATABASE_URL
+  CREDENTIAL_ENCRYPTION_KEY
+  SEO_ENGINE_API_KEY
+)
+OPTIONAL_SECRETS=(
+  GOOGLE_CLIENT_ID
+  GOOGLE_CLIENT_SECRET
+  SMTP_HOST
+  SMTP_USER
+  SMTP_PASSWORD
+  SMTP_FROM_EMAIL
+  MSGGO_API_URL
+  MSGGO_API_KEY
+  OWNER_WHATSAPP_TO
+  OPENAI_API_KEY
+  GEMINI_API_KEY
+)
+
+SECRET_PAIRS=()
+MISSING_REQUIRED=()
+for key in "${REQUIRED_SECRETS[@]}"; do
+  if gcloud secrets describe "${key}" --project="${PROJECT_ID}" >/dev/null 2>&1; then
+    SECRET_PAIRS+=("${key}=${key}:latest")
+  else
+    MISSING_REQUIRED+=("${key}")
+  fi
+done
+
+if [ "${#MISSING_REQUIRED[@]}" -gt 0 ]; then
+  echo "ERROR: Missing required Secret Manager secrets: ${MISSING_REQUIRED[*]}" >&2
+  echo "Run: GCP_PROJECT_ID=${PROJECT_ID} bash infrastructure/gcp/sync_secrets_from_env.sh" >&2
+  exit 1
+fi
+
+for key in "${OPTIONAL_SECRETS[@]}"; do
+  if gcloud secrets describe "${key}" --project="${PROJECT_ID}" >/dev/null 2>&1; then
+    SECRET_PAIRS+=("${key}=${key}:latest")
+  else
+    echo "  (skipping optional secret not found in Secret Manager: ${key})"
+  fi
+done
+
+SECRETS_MAP="$(IFS=,; echo "${SECRET_PAIRS[*]}")"
 
 gcloud run jobs deploy "${JOB_NAME}" \
   --image="${IMAGE_URI}" \
   --region="${REGION}" \
   --project="${PROJECT_ID}" \
+  --service-account="${RUNTIME_SA}" \
   --cpu=2 \
   --memory=2Gi \
   --task-timeout=900 \
@@ -63,7 +117,7 @@ gcloud run jobs deploy "${JOB_NAME}" \
   --set-env-vars="APP_ENV=production,SCHEDULER_TIMEZONE=Asia/Kolkata,SMTP_PORT=587" \
   --set-secrets="${SECRETS_MAP}"
 
-echo "5/5 Creating scheduler service account & 7 daily Cloud Scheduler jobs (Asia/Kolkata)..."
+echo "6/6 Creating scheduler service account & 7 daily Cloud Scheduler jobs (Asia/Kolkata)..."
 gcloud iam service-accounts describe "${SA_EMAIL}" --project="${PROJECT_ID}" >/dev/null 2>&1 || \
 gcloud iam service-accounts create "${SA_NAME}" \
   --display-name="Bizyro AI Cloud Scheduler Runner" \
@@ -117,3 +171,4 @@ schedule_slot "bizyro-1800-reconcile" "0 18 * * *"  "reconcile"
 schedule_slot "bizyro-1830-report"    "30 18 * * *" "report"
 
 echo "Done! All 7 daily Asia/Kolkata agent jobs are deployed on Google Cloud."
+echo "Optional migration run: gcloud run jobs execute ${JOB_NAME} --region=${REGION} --args=\"--job=migrate\""
