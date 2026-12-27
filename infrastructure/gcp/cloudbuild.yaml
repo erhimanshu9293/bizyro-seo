@@ -1,0 +1,11 @@
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args:
+      - build
+      - -f
+      - infrastructure/docker/gcp-agent-worker.Dockerfile
+      - -t
+      - ${_IMAGE_URI}
+      - seo-engine
+images:
+  - ${_IMAGE_URI}
