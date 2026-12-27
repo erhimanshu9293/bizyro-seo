@@ -1,0 +1,142 @@
+name: Bizyro AI Daily Remote Agents (10 AM - 6:30 PM IST)
+
+# 100% Free cloud runner for Bizyro AI's 16 autonomous agents (no GCP billing card needed).
+# Runs on GitHub-hosted Ubuntu runners using Asia/Kolkata -> UTC cron mapping (IST = UTC+05:30).
+#
+# Required GitHub Repository Secrets (Settings -> Secrets and variables -> Actions):
+#   DATABASE_URL               (external persistent MySQL 8, e.g. Aiven Free / TiDB / VPS MySQL)
+#   CREDENTIAL_ENCRYPTION_KEY  (Fernet key matching your server .env)
+#   SEO_ENGINE_API_KEY         (matching your server .env)
+#   GOOGLE_CLIENT_ID
+#   GOOGLE_CLIENT_SECRET
+#   SMTP_HOST
+#   SMTP_USER
+#   SMTP_PASSWORD
+#   SMTP_FROM_EMAIL
+# Optional:
+#   SMTP_PORT                  (defaults to 587)
+#   MSGGO_API_URL
+#   MSGGO_API_KEY
+#   OWNER_WHATSAPP_TO
+
+on:
+  schedule:
+    - cron: '30 4 * * *'   # 10:00 AM IST -> kickoff (Morning Work Plan + Wave 1-5 inline run)
+    - cron: '0 6 * * *'    # 11:30 AM IST -> wave_2  (Technical SEO, Schema, Keywords)
+    - cron: '0 8 * * *'    # 01:30 PM IST -> wave_3  (Content, Internal Linking, Local SEO)
+    - cron: '0 10 * * *'   # 03:30 PM IST -> wave_4  (AEO, GEO, Agentic Readiness, Backlinks)
+    - cron: '30 11 * * *'  # 05:00 PM IST -> wave_5  (Verification + retry failed runs)
+    - cron: '30 12 * * *'  # 06:00 PM IST -> reconcile (Mark incomplete pending/failed)
+    - cron: '0 13 * * *'   # 06:30 PM IST -> report  (Owner + isolated Client reports)
+  workflow_dispatch:
+    inputs:
+      job:
+        description: 'Agent shift slot to run manually'
+        required: true
+        default: 'kickoff'
+        type: choice
+        options:
+          - kickoff
+          - wave_2
+          - wave_3
+          - wave_4
+          - wave_5
+          - reconcile
+          - report
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bizyro-daily-agents
+  cancel-in-progress: false
+
+jobs:
+  run-agents:
+    name: Run Bizyro Agent Shift
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Determine shift job slot
+        id: slot
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            JOB="${{ github.event.inputs.job }}"
+          else
+            case "${{ github.event.schedule }}" in
+              '30 4 * * *')  JOB="kickoff" ;;
+              '0 6 * * *')   JOB="wave_2" ;;
+              '0 8 * * *')   JOB="wave_3" ;;
+              '0 10 * * *')  JOB="wave_4" ;;
+              '30 11 * * *') JOB="wave_5" ;;
+              '30 12 * * *') JOB="reconcile" ;;
+              '0 13 * * *')  JOB="report" ;;
+              *) echo "Unknown schedule: ${{ github.event.schedule }}"; exit 1 ;;
+            esac
+          fi
+          echo "job=${JOB}" >> "$GITHUB_OUTPUT"
+          echo "Selected job: ${JOB}"
+
+      - name: Verify required DATABASE_URL secret
+        shell: bash
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          if [ -z "$DATABASE_URL" ]; then
+            echo "::error::DATABASE_URL secret is not set. Add it under Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+          cache-dependency-path: seo-engine/requirements.txt
+
+      - name: Install Python dependencies
+        working-directory: seo-engine
+        run: pip install -r requirements.txt
+
+      - name: Cache Playwright Chromium
+        if: steps.slot.outputs.job == 'kickoff' || steps.slot.outputs.job == 'wave_5'
+        id: playwright-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}-${{ hashFiles('seo-engine/requirements.txt') }}
+
+      - name: Install Playwright Chromium
+        if: (steps.slot.outputs.job == 'kickoff' || steps.slot.outputs.job == 'wave_5') && steps.playwright-cache.outputs.cache-hit != 'true'
+        working-directory: seo-engine
+        run: python -m playwright install --with-deps chromium
+
+      - name: Install Chromium system deps (on cache hit)
+        if: (steps.slot.outputs.job == 'kickoff' || steps.slot.outputs.job == 'wave_5') && steps.playwright-cache.outputs.cache-hit == 'true'
+        working-directory: seo-engine
+        run: python -m playwright install-deps chromium
+
+      - name: Execute remote agent shift job
+        working-directory: seo-engine
+        env:
+          APP_ENV: production
+          SCHEDULER_TIMEZONE: Asia/Kolkata
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          CREDENTIAL_ENCRYPTION_KEY: ${{ secrets.CREDENTIAL_ENCRYPTION_KEY }}
+          SEO_ENGINE_API_KEY: ${{ secrets.SEO_ENGINE_API_KEY }}
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT || '587' }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          SMTP_FROM_EMAIL: ${{ secrets.SMTP_FROM_EMAIL }}
+          MSGGO_API_URL: ${{ secrets.MSGGO_API_URL }}
+          MSGGO_API_KEY: ${{ secrets.MSGGO_API_KEY }}
+          OWNER_WHATSAPP_TO: ${{ secrets.OWNER_WHATSAPP_TO }}
+        run: python -m app.scheduler.gcp_runner --job "${{ steps.slot.outputs.job }}"
