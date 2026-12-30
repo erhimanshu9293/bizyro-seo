@@ -80,19 +80,28 @@ jobs:
           echo "Selected job: ${JOB}"
 
       - name: Verify required DATABASE_URL secret
+        id: check-config
         shell: bash
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: |
           if [ -z "$DATABASE_URL" ]; then
+            if [ "${{ github.event_name }}" = "schedule" ]; then
+              echo "::notice::Skipping scheduled run because DATABASE_URL secret is not configured yet. Add it under Settings -> Secrets and variables -> Actions to activate daily runs."
+              echo "ready=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
             echo "::error::DATABASE_URL secret is not set. Add it under Settings -> Secrets and variables -> Actions."
             exit 1
           fi
+          echo "ready=true" >> "$GITHUB_OUTPUT"
 
       - name: Checkout repository
+        if: steps.check-config.outputs.ready == 'true'
         uses: actions/checkout@v4
 
       - name: Set up Python 3.12
+        if: steps.check-config.outputs.ready == 'true'
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -100,11 +109,12 @@ jobs:
           cache-dependency-path: seo-engine/requirements.txt
 
       - name: Install Python dependencies
+        if: steps.check-config.outputs.ready == 'true'
         working-directory: seo-engine
         run: pip install -r requirements.txt
 
       - name: Cache Playwright Chromium
-        if: steps.slot.outputs.job == 'kickoff' || steps.slot.outputs.job == 'wave_5'
+        if: steps.check-config.outputs.ready == 'true' && (steps.slot.outputs.job == 'kickoff' || steps.slot.outputs.job == 'wave_5')
         id: playwright-cache
         uses: actions/cache@v4
         with:
@@ -112,16 +122,17 @@ jobs:
           key: playwright-chromium-${{ runner.os }}-${{ hashFiles('seo-engine/requirements.txt') }}
 
       - name: Install Playwright Chromium
-        if: (steps.slot.outputs.job == 'kickoff' || steps.slot.outputs.job == 'wave_5') && steps.playwright-cache.outputs.cache-hit != 'true'
+        if: steps.check-config.outputs.ready == 'true' && (steps.slot.outputs.job == 'kickoff' || steps.slot.outputs.job == 'wave_5') && steps.playwright-cache.outputs.cache-hit != 'true'
         working-directory: seo-engine
         run: python -m playwright install --with-deps chromium
 
       - name: Install Chromium system deps (on cache hit)
-        if: (steps.slot.outputs.job == 'kickoff' || steps.slot.outputs.job == 'wave_5') && steps.playwright-cache.outputs.cache-hit == 'true'
+        if: steps.check-config.outputs.ready == 'true' && (steps.slot.outputs.job == 'kickoff' || steps.slot.outputs.job == 'wave_5') && steps.playwright-cache.outputs.cache-hit == 'true'
         working-directory: seo-engine
         run: python -m playwright install-deps chromium
 
       - name: Execute remote agent shift job
+        if: steps.check-config.outputs.ready == 'true'
         working-directory: seo-engine
         env:
           APP_ENV: production
