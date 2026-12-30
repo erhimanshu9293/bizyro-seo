@@ -16,7 +16,7 @@ from app.models.operations import Report
 from app.models.workflow import WorkflowRun
 from app.notifications.dispatcher import dispatch_report_notifications
 from app.reporting.aggregator import aggregate_morning_work_plan
-from app.reporting.generator import render_morning_plan_text
+from app.reporting.generator import render_morning_plan_html, render_morning_plan_text
 from app.scheduler.celery_app import celery_app
 from app.scheduler.orchestration import (
     dispatch_daily_workflows,
@@ -53,7 +53,7 @@ def run_10am_kickoff_and_morning_report(
         db.commit()
 
         text_body = render_morning_plan_text(plan)
-        html_body = f"<html><body><pre>{text_body}</pre></body></html>"
+        html_body = render_morning_plan_html(plan)
         dispatch_report_notifications(
             db,
             agency_id=agency.id,

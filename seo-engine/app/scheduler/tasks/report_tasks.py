@@ -1,4 +1,4 @@
-"""Background Celery tasks for 6:00 PM IST owner & client report generation and delivery."""
+"""Background Celery tasks for 6:30 PM IST owner & client report generation and delivery."""
 
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ from app.scheduler.orchestration import get_ist_today
 
 
 def generate_and_dispatch_630pm_reports(db: Session, *, run_date: Optional[date] = None) -> dict:
-    """6:00 PM IST: generate and send consolidated owner report and isolated client reports."""
+    """6:30 PM IST: generate and send consolidated owner report and isolated client reports."""
     target_date = run_date or get_ist_today()
     agencies = db.execute(select(Agency).where(Agency.is_active.is_(True))).scalars().all()
 
@@ -52,7 +52,7 @@ def generate_and_dispatch_630pm_reports(db: Session, *, run_date: Optional[date]
             client_id=None,
             recipient_email=agency.owner_email,
             recipient_whatsapp=None,
-            subject=f"Bizyro AI 6:00 PM IST Owner Report ({target_date.isoformat()})",
+            subject=f"Bizyro AI 6:30 PM IST Owner Report ({target_date.isoformat()})",
             text_body=render_daily_summary_text(owner_report),
             html_body=render_daily_summary_html(owner_report),
         )
@@ -100,6 +100,6 @@ def generate_and_dispatch_630pm_reports(db: Session, *, run_date: Optional[date]
 
 @celery_app.task(name="app.scheduler.tasks.report_tasks.send_daily_reports")
 def send_daily_reports() -> dict:
-    """6:00 PM IST Celery Beat task: generate & dispatch consolidated owner and client reports."""
+    """6:30 PM IST Celery Beat task: generate & dispatch consolidated owner and client reports."""
     with SessionLocal() as db:
         return generate_and_dispatch_630pm_reports(db)
