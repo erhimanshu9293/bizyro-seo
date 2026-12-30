@@ -15,7 +15,26 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import socket
 import sys
+
+
+def _prefer_ipv4_if_configured() -> None:
+    """Prefer IPv4 DNS resolution on runners without outbound IPv6 (e.g. GitHub Actions)."""
+    if os.getenv("FORCE_IPV4", "").lower() not in ("1", "true", "yes"):
+        return
+    orig_getaddrinfo = socket.getaddrinfo
+
+    def _ipv4_getaddrinfo(host, port, family=0, type=0, proto=0, flags=0):
+        results = orig_getaddrinfo(host, port, family, type, proto, flags)
+        ipv4 = [r for r in results if r[0] == socket.AF_INET]
+        return ipv4 if ipv4 else results
+
+    socket.getaddrinfo = _ipv4_getaddrinfo
+
+
+_prefer_ipv4_if_configured()
 
 from app.agents.orchestrator import run_seo_manager_orchestration
 from app.db.session import SessionLocal

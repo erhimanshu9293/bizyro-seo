@@ -137,6 +137,7 @@ jobs:
         env:
           APP_ENV: production
           SCHEDULER_TIMEZONE: Asia/Kolkata
+          FORCE_IPV4: '1'
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           CREDENTIAL_ENCRYPTION_KEY: ${{ secrets.CREDENTIAL_ENCRYPTION_KEY }}
           SEO_ENGINE_API_KEY: ${{ secrets.SEO_ENGINE_API_KEY }}
